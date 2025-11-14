@@ -1,5 +1,5 @@
 
-file = "level3/level3_2_large.in"
+file = "level4/level4_2_large.in"
 
 def convert_pace_to_space(pace):
     if pace == 0:
@@ -19,15 +19,21 @@ def parse_stations(file_path):
         lines = file.readlines()
 
     for line in lines[1:]:
-        yield list(map(int, line.strip().split()))
+        tokens = line.strip().split()
+        positions = list(map(int,tokens[0].split(',')))
+        yield positions[0], positions[1], int(tokens[1])
 
 
 class Pace:
-    def __init__(self, pace: int):
+    def __init__(self, pace: int, target: int):
         self.value = pace
+        self.direction = 1 if target > 0 else -1
+        self.remaining_distance = abs(target)
         self.min = 5
         self.max = 1
         self.max_delta = 1
+        self.history = [0]
+        self.reached = False
 
     def accelerate(self):
         if self.value == 0:
@@ -42,38 +48,59 @@ class Pace:
         else:
             self.value += self.max_delta
 
+    def step(self):
+        if self.reached:
+            return
+        if self.remaining_distance == 0:
+            self.reached = True
+            if self.history[-1] != 0:
+                self.history.append(0)
+            return
 
-def next_pace(distance_to_target, current_pace: Pace):
-    slowest_speed = 6
-    distance_to_decelerate = 0 if current_pace.value == 0 else slowest_speed - current_pace.value
-    if  distance_to_decelerate < distance_to_target:
-        return current_pace.accelerate()
-    elif distance_to_decelerate > distance_to_target:
-        return current_pace.decelerate()
+        slowest_speed = 6
+        distance_to_decelerate = 0 if self.value == 0 else slowest_speed - self.value
+        if distance_to_decelerate < self.remaining_distance:
+            self.accelerate()
+        elif distance_to_decelerate > self.remaining_distance:
+            self.decelerate()
 
-    return current_pace
+        if self.value != 0:
+            self.remaining_distance -= 1
+
+        self.history.append(self.value * self.direction)
+
+    def validate(self, limit: int):
+        total_time_taken = sum(convert_pace_to_time(pace) for pace in self.history)
+        if total_time_taken > limit:
+            raise Exception(f"Too much time taken for station")
+
+
+class Spaceship:
+    def __init__(self, x: int, y: int):
+        self.position = (x, y)
+        self.pace_x = Pace(0, x)
+        self.pace_y = Pace(0, y)
+
+    def step(self):
+        self.pace_x.step()
+        self.pace_y.step()
+
+
+
 
 output = ""
-for position, limit in parse_stations(file):
-    paces = [0]
-    remaining_distance = abs(position)
-    current_pace = Pace(0)
-    direction = 1 if position > 0 else -1
+for x, y, limit in parse_stations(file):
+    ship = Spaceship(x, y)
 
-    i = 0
-    while remaining_distance != 0:
-        next_pace(remaining_distance, current_pace)
-        paces.append(current_pace.value * direction)
-        if current_pace.value != 0:
-            remaining_distance -= 1
-        print(remaining_distance, current_pace.value, paces)
-    paces.append(0)
+    while not (ship.pace_x.reached and ship.pace_y.reached):
+        ship.step()
 
-    total_time_taken = sum(convert_pace_to_time(pace) for pace in paces)
-    if total_time_taken > limit:
-        raise Exception(f"Too much time taken for station {position}")
-    output += " ".join(map(str, paces)) + "\n"
-    print (" ".join(map(str, paces)) + "\n")
+    ship.pace_y.validate(limit)
+    ship.pace_x.validate(limit)
+
+    text = " ".join(map(str, ship.pace_x.history)) + "\n" + " ".join(map(str, ship.pace_y.history)) + "\n\n"
+    print (text)
+    output += text
 
 
 with open(f"output.txt", "w") as out_file:
