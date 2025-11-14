@@ -14,14 +14,16 @@ def convert_pace_to_time(pace):
         return 1
     return abs(pace)
 
-def parse_stations(file_path):
+def parse_input(file_path):
     with open(file_path, 'r') as file:
         lines = file.readlines()
 
-    for line in lines[1:]:
-        tokens = line.strip().split()
-        positions = list(map(int,tokens[0].split(',')))
-        yield positions[0], positions[1], int(tokens[1])
+    for i in range(1, len(lines), 2):
+        tokens = lines[i].strip().split()
+        target = list(map(int,tokens[0].split(',')))
+        limit = int(tokens[1])
+        asteroid = list(map(int,lines[i+1].split(',')))
+        yield target, limit, asteroid
 
 
 class Pace:
@@ -81,7 +83,7 @@ class Spaceship:
         self.pace_x = Pace(0, x)
         self.pace_y = Pace(0, y)
 
-    def step(self):
+    def step(self, asteroid: tuple[int, int]):
         self.pace_x.step()
         self.pace_y.step()
 
@@ -89,11 +91,11 @@ class Spaceship:
 
 
 output = ""
-for x, y, limit in parse_stations(file):
-    ship = Spaceship(x, y)
+for target, limit, asteroid in parse_input(file):
+    ship = Spaceship(target[0], target[1])
 
     while not (ship.pace_x.reached and ship.pace_y.reached):
-        ship.step()
+        ship.step(asteroid)
 
     ship.pace_y.validate(limit)
     ship.pace_x.validate(limit)
