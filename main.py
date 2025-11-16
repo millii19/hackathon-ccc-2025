@@ -36,67 +36,76 @@ class ASTARState:
 
 class AStarPacedSolver:
     def __init__(self, min_speed: int = 5, max_speed: int = 1, max_delta: int = 1, max_iterations: int = 200000):
-        self.min_speed = min_speed
-        self.max_speed = max_speed
-        self.max_delta = max_delta
+        self.min_speed = min_speed  # slowest pace (most time per unit)
+        self.max_speed = max_speed  # fastest pace (least time per unit)
+        self.max_delta = max_delta  # max allowed change in pace per step
         self.max_iterations = max_iterations
 
     def next_paces(self, v: int) -> List[int]:
+        # v here is the current pace (time to move one unit)
+
+        # Special case: if current pace is zero (start), allow min and max speeds
         if v == 0:
-            return [0, self.min_speed]
-        choices = {v}
-        choices.add(max(self.max_speed, v - self.max_delta))
-        choices.add(v + self.max_delta)
+            return [0, self.min_speed, -self.min_speed]
+
+        choices = set()
+
+        if abs(v) == self.min_speed:
+            choices.add(0)  # allow stopping from min speed
+        for delta in range(-self.max_delta, self.max_delta + 1):
+            new_pace = v + delta
+            if self.max_speed <= abs(new_pace) <= self.min_speed:
+                choices.add(new_pace)
         return sorted(choices)
 
     def heuristic(self, tx: int, ty: int, px: int, py: int) -> int:
         return max(abs(tx - px), abs(ty - py))
 
-    def solve(self, target_x: int, target_y: int, obstacles: Optional[set[Tuple[int,int]]] = None) -> Tuple[List[int], List[int]]:
+    def solve(self, target_x: int, target_y: int, obstacles: Optional[set[Tuple[int, int]]] = None) -> Tuple[
+        List[int], List[int]]:
         obstacles = obstacles or set()
-        dir_x = 1 if target_x >= 0 else -1
-        dir_y = 1 if target_y >= 0 else -1
         tx, ty = target_x, target_y
 
         start = ASTARState(0, 0, 0, 0)
         start_key = start.key()
 
         open_heap = []
-        g_score: Dict[Tuple[int,int,int,int], int] = {}
-        parent: Dict[Tuple[int,int,int,int], Tuple[Optional[Tuple[int,int,int,int]], int, int]] = {}
+        g_score: Dict[Tuple[int, int, int, int], int] = {}
+        parent: Dict[Tuple[int, int, int, int], Tuple[Optional[Tuple[int, int, int, int]], int, int]] = {}
 
         g_score[start_key] = 0
-        heapq.heappush(open_heap, (self.heuristic(tx, ty, 0, 0), 0, start))
+
+        counter = count()  # tie-breaker to avoid comparing ASTARState instances
+        heapq.heappush(open_heap, (self.heuristic(tx, ty, 0, 0), 0, next(counter), start))
+
 
         iterations = 0
         goal_key = None
 
         while open_heap and iterations < self.max_iterations:
             iterations += 1
-            f, g, state = heapq.heappop(open_heap)
+            f, g, _, state = heapq.heappop(open_heap)
             key = state.key()
             if g != g_score.get(key, float('inf')):
                 continue
 
-            if state.pos_x == tx and state.pos_y == ty:
+            if state.pos_x == tx and state.pos_y == ty and state.vx == 0 and state.vy == 0:
                 goal_key = key
                 break
 
             for nx in self.next_paces(state.vx):
                 for ny in self.next_paces(state.vy):
-                    # do not allow movement on an axis that already reached the target
-                    moving_x = (nx != 0) and ((dir_x == 1 and state.pos_x < tx) or (dir_x == -1 and state.pos_x > tx))
-                    moving_y = (ny != 0) and ((dir_y == 1 and state.pos_y < ty) or (dir_y == -1 and state.pos_y > ty))
+                    dx = 0 if nx == 0 else (1 if nx > 0 else -1)
+                    dy = 0 if ny == 0 else (1 if ny > 0 else -1)
+                    next_pos_x = state.pos_x + dx
+                    next_pos_y = state.pos_y + dy
 
-                    next_pos_x = state.pos_x + (dir_x if moving_x else 0)
-                    next_pos_y = state.pos_y + (dir_y if moving_y else 0)
 
-                    # skip if next position collides with any obstacle
                     if (next_pos_x, next_pos_y) in obstacles:
                         continue
 
-                    time_x = convert_pace_to_time(nx * dir_x)
-                    time_y = convert_pace_to_time(ny * dir_y)
+                    time_x = convert_pace_to_time(nx)
+                    time_y = convert_pace_to_time(ny)
                     step_cost = max(time_x, time_y)
 
                     g2 = g + step_cost
@@ -107,86 +116,35 @@ class AStarPacedSolver:
                         g_score[child_key] = g2
                         parent[child_key] = (key, nx, ny)
                         f2 = g2 + self.heuristic(tx, ty, next_pos_x, next_pos_y)
-                        heapq.heappush(open_heap, (f2, g2, child))
+                        heapq.heappush(open_heap, (f2, g2, next(counter), child))
 
         if goal_key is None:
             raise Exception("No plan found within iteration limit")
 
-        # reconstruct signed pace histories
         seq_vx: List[int] = []
         seq_vy: List[int] = []
         cur = goal_key
         while cur != start_key:
             prev_key, nx, ny = parent[cur]
-            seq_vx.append(nx * dir_x)
-            seq_vy.append(ny * dir_y)
+            seq_vx.append(nx)
+            seq_vy.append(ny)
             cur = prev_key
         seq_vx.reverse()
         seq_vy.reverse()
         return seq_vx, seq_vy
-
-
-class Pace:
-    def __init__(self, pace: int, target: int):
-        self.value = pace
-        self.direction = 1 if target > 0 else -1
-        self.remaining_distance = abs(target)
-        self.min = 5
-        self.max = 1
-        self.max_delta = 1
-        self.history = [0]
-        self.reached = False
-
-    def accelerate(self):
-        if self.value == 0:
-            self.value = self.min
-        else:
-            new_pace = max(self.max, self.value - self.max_delta)
-            self.value = new_pace
-
-    def decelerate(self):
-        if self.value == self.min:
-            self.value = 0
-        else:
-            self.value += self.max_delta
-
-    def step(self):
-        if self.reached:
-            return
-        if self.remaining_distance == 0:
-            self.reached = True
-            if self.history[-1] != 0:
-                self.history.append(0)
-            return
-
-        slowest_speed = 6
-        distance_to_decelerate = 0 if self.value == 0 else slowest_speed - self.value
-        if distance_to_decelerate < self.remaining_distance:
-            self.accelerate()
-        elif distance_to_decelerate > self.remaining_distance:
-            self.decelerate()
-
-        if self.value != 0:
-            self.remaining_distance -= 1
-
-        self.history.append(self.value * self.direction)
 
 def validate(sequence, limit: int):
     total_time_taken = sum(convert_pace_to_time(pace) for pace in sequence)
     if total_time_taken > limit:
         raise Exception(f"Too much time taken for station")
 
-
-class Spaceship:
-    def __init__(self, x: int, y: int):
-        self.position = (x, y)
-        self.pace_x = Pace(0, x)
-        self.pace_y = Pace(0, y)
-
-    def step(self, asteroid: tuple[int, int]):
-        self.pace_x.step()
-        self.pace_y.step()
-
+def generate_astroid_belt(asteroid: tuple[int, int], arange=1):
+    ax, ay = asteroid
+    obstacles = set()
+    for dx in range(-arange, arange + 1):
+        for dy in range(-arange, arange + 1):
+            obstacles.add((ax + dx, ay + dy))
+    return obstacles
 
 
 
@@ -194,7 +152,9 @@ output = ""
 for target, limit, asteroid in parse_input(file):
     ship = AStarPacedSolver()
 
-    seqx, seqy = ship.solve(target[0], target[1], obstacles={tuple(asteroid)})
+    obstacles = generate_astroid_belt(asteroid)
+    print(obstacles)
+    seqx, seqy = ship.solve(target[0], target[1], obstacles=obstacles)
 
     validate(seqx, limit)
     validate(seqy, limit)
